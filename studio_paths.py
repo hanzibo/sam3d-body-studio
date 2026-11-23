@@ -19,6 +19,8 @@ DEFAULTS = {
     'hand_sequence_outputs': 'outputs/hand-sequences',
     'official_repo': 'third_party/sam-3d-body',
     'fast_repo': 'third_party/Fast-SAM-3D-Body',
+    'instanthmr_repo': 'third_party/InstantHMR',
+    'instanthmr_runtime': 'models/instanthmr',
     'comfy_repo': 'third_party/ComfyUI',
     'sam3_repo': 'third_party/sam3',
     'standard_python': 'envs/standard/bin/python',
@@ -77,6 +79,19 @@ def environment(kind):
     env.update(PYTHONDONTWRITEBYTECODE='1', HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1')
     if kind == 'gui':
         env.update(QT_API='pyqt5', QT_QPA_PLATFORM=env.get('QT_QPA_PLATFORM', 'xcb'))
+    elif kind == 'instanthmr':
+        runtime = path('instanthmr_runtime')
+        site_packages = sorted(path('fast_python').parent.parent.glob('lib/python*/site-packages'))
+        libraries = [library for site in site_packages
+                     for library in (*sorted(site.glob('nvidia/*/lib')), site/'tensorrt_libs')]
+        libraries = [str(library) for library in libraries if library.is_dir()]
+        if env.get('LD_LIBRARY_PATH'):
+            libraries.append(env['LD_LIBRARY_PATH'])
+        env.update(PYTHONPATH=os.pathsep.join(map(str, (runtime/'runtime-py312', runtime/'runtime-deps',
+                                                      path('instanthmr_repo'), ROOT))),
+                   LD_LIBRARY_PATH=os.pathsep.join(libraries), OMP_NUM_THREADS='4', MKL_NUM_THREADS='4',
+                   HF_HOME=str(runtime/'hf-cache'), XDG_CACHE_HOME=str(runtime/'xdg-cache'),
+                   YOLO_CONFIG_DIR=str(runtime/'yolo-config'), TORCH_HOME=str(runtime/'torch-cache'))
     elif kind != 'camera':
         source = [path('fast_repo')] if kind in ('fast', 'build') else [path('comfy_repo'), path('official_repo')]
         env.update(PYTHONPATH=os.pathsep.join(map(str, source)), PYOPENGL_PLATFORM='egl',
@@ -89,7 +104,7 @@ def environment(kind):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--launch', choices=['recorder','gui','standard','fast','camera','render','single','build'])
+    parser.add_argument('--launch', choices=['recorder','gui','standard','fast','camera','render','single','build','instanthmr'])
     parser.add_argument('--doctor', action='store_true')
     parser.add_argument('--backend', choices=['orbbec','kinect','webcam'], default='orbbec')
     args, extra = parser.parse_known_args()
@@ -101,7 +116,7 @@ def main():
     if not args.launch: parser.error('Specify --launch or --doctor')
     kind = args.launch
     interpreter = {'recorder':'standard','gui':'standard','standard':'standard','fast':'fast','camera':'camera',
-                   'render':'standard','single':'standard','build':'fast'}[kind]
+                   'render':'standard','single':'standard','build':'fast','instanthmr':'fast'}[kind]
     kinect = kind == 'camera' and args.backend == 'kinect'
     executable = path('kinect_python' if kinect else interpreter+'_python')
     if not executable.is_file():
@@ -111,6 +126,7 @@ def main():
         'standard':'studio.body.resident_worker', 'fast':'studio.body.fast_worker',
         'render':'studio.body.render_comparison', 'single':'studio.body.run_comfy',
         'build':'studio.body.build_backbone',
+        'instanthmr':'studio.body.instant_worker',
     }
     if kind == 'camera':
         modules['camera'] = {

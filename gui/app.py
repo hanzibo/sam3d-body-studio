@@ -27,6 +27,7 @@ from live_stream import LiveStream
 from mesh_geometry import FastMeshData
 from mhr_lab import MhrLab
 from hand_lab import HandLab
+from instant_tab import InstantTab
 from rgbd_validation import RgbdValidation
 from overlay_view import OverlayView
 from motion_panel import MotionPanel
@@ -615,6 +616,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace_tabs.addTab(self.tracking_comparison, "RGB-D 跟踪对照")
         self.hand = HandLab(self, ImageCanvas, BodyViewer)
         self.workspace_tabs.addTab(self.hand, "手部实验")
+        self.instant = InstantTab(self, ImageCanvas, BodyViewer, SAMPLE)
+        instant_scroll = QtWidgets.QScrollArea()
+        instant_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        instant_scroll.setWidgetResizable(True)
+        instant_scroll.setWidget(self.instant)
+        index = self.workspace_tabs.insertTab(1, instant_scroll, "InstantHMR")
+        self.workspace_tabs.currentChanged.connect(lambda current: self.instant.tab_changed(current == index))
 
     def update_camera_controls(self):
         hand_live=getattr(getattr(getattr(self,'hand',None),'live',None),'running',False)
@@ -682,6 +690,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 for widget in (self.camera_btn,self.capture_btn,self.open_btn,self.demo_btn,self.run_btn,self.preload_btn,self.benchmark_btn,self.stream_btn,self.profile_panel):widget.setEnabled(False)
 
         if hasattr(self,'hand') and hasattr(self.hand,'live'):self.hand.live.refresh()
+        if hasattr(self, 'instant'):
+            if self.instant.active:
+                for widget in (self.preload_btn, self.run_btn, self.benchmark_btn, self.stream_btn):
+                    widget.setEnabled(False)
+                if self.auto_reconstruct.isChecked():
+                    self.capture_btn.setEnabled(False)
+            self.instant.refresh()
 
     def selected_camera_intrinsics(self):
         if self.source_path:
@@ -1010,6 +1025,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 (hasattr(self,'video') and self.video.active))
 
     def preload_model(self):
+        if hasattr(self, 'instant') and self.instant.active:
+            self.status.setText('请先在 InstantHMR 页释放模型。');return
         if hasattr(self,"hand") and self.hand.active:
             self.status.setText("请先在手部实验页释放手部模型，再预加载身体模型。");return
         if self.sam3_blocks_models():
@@ -1317,6 +1334,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.closing = True
+        self.instant.shutdown()
         self.hand.shutdown()
         self.hand.overlay.release()
         self.hand.sequence.overlay.release()

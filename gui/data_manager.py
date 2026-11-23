@@ -145,6 +145,11 @@ class DataManager(QtWidgets.QWidget):
         if h.lab.latest: paths.append(h.lab.latest[1])
         # A completed run's working directory no longer receives writes.
         if h.inference_busy: paths.append(h.running_dir)
+        instant = getattr(h, 'instant', None)
+        if instant is not None:
+            paths.extend([instant.source, instant.result_dir])
+            if instant.pending is not None:
+                paths.append(instant.pending['directory'])
         return [p for p in paths if p and isinstance(p, (str, Path))]
 
     def selected_entries(self):
