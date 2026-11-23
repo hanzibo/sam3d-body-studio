@@ -14,6 +14,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from overlay_view import OverlayView
 from studio.body.instant_config import missing_resources
+from studio.body.instant_temporal import InstantMeshFilter
 from studio.cameras.gui_camera import select_camera_intrinsics
 from studio.rgbd.rgbd_geometry import write_ply
 from studio_paths import ROOT
@@ -29,6 +30,8 @@ class InstantTab(QtWidgets.QWidget):
         self.source = self.metadata = None
         self.result = self.result_dir = None
         self.streaming = False
+        self.mesh_filter = None
+        self.filtered_geometry = None
         self.deadline = None
         self.last_index = None
         self.temp = None
@@ -125,6 +128,29 @@ class InstantTab(QtWidgets.QWidget):
         self.run_btn = self.button('重建当前图片', self.reconstruct)
         inputs.addWidget(self.live_btn)
         inputs.addWidget(self.run_btn)
+
+        filter_box = QtWidgets.QGroupBox('连续推理滤波')
+        filter_layout = QtWidgets.QGridLayout(filter_box)
+        self.one_euro = QtWidgets.QCheckBox('启用 One Euro')
+        self.one_euro.setChecked(True)
+        self.one_euro.setToolTip('平滑实时网格和相机平移，可在推理过程中开关对照')
+        filter_layout.addWidget(self.one_euro, 0, 0, 1, 3)
+        self.filter_params = []
+        for column, (label, default, lower, upper, tip) in enumerate((
+            ('最小截止 Hz', 1.5, 0.01, 30, '调低可以减少静止时的抖动，但会增加动作滞后'),
+            ('速度响应 β', 5, 0, 100, '调高可以让快速动作跟得更紧'),
+            ('导数截止 Hz', 1, 0.01, 30, '控制速度估计的平滑程度'),
+        )):
+            spin = QtWidgets.QDoubleSpinBox(minimum=lower, maximum=upper, value=default,
+                                           decimals=2, singleStep=0.1, keyboardTracking=False)
+            spin.setToolTip(tip)
+            spin.valueChanged.connect(self.update_filter)
+            filter_layout.addWidget(QtWidgets.QLabel(label), 1, column)
+            filter_layout.addWidget(spin, 2, column)
+            self.filter_params.append(spin)
+        outputs.addWidget(filter_box)
+        self.one_euro.toggled.connect(self.update_filter)
+        self.update_filter()
 
         outputs.addWidget(QtWidgets.QLabel('02  重建结果'))
         self.views = QtWidgets.QTabWidget()
@@ -274,6 +300,9 @@ class InstantTab(QtWidgets.QWidget):
 
     def clear_result(self):
         self.result = self.result_dir = None
+        self.filtered_geometry = None
+        if self.mesh_filter is not None:
+            self.mesh_filter.reset()
         self.viewer.clear_mesh()
         self.viewer.stream_anchor = None
         self.overlay.clear_frame()
@@ -320,6 +349,8 @@ class InstantTab(QtWidgets.QWidget):
         if not self.streaming:
             return
         self.streaming = False
+        if self.mesh_filter is not None:
+            self.mesh_filter.reset()
         self.viewer.stream_anchor = None
         if message:
             self.status.setText(message)
@@ -457,13 +488,22 @@ class InstantTab(QtWidgets.QWidget):
                     arrays = dict(data)
                 self.result = (request['image'], arrays, event['report'])
                 self.result_dir = None if request['frame'] else request['directory']
+                self.filtered_geometry = None
+                frame = request['frame']
+                if frame and self.mesh_filter is not None:
+                    started = time.perf_counter()
+                    stamp = frame.get('received_monotonic', frame['gui_receive_monotonic'])
+                    self.filtered_geometry = self.mesh_filter(arrays['pred_vertices'], arrays['pred_cam_t'], stamp)
+                    filter_ms = (time.perf_counter()-started)*1000
                 self.refresh_view()
                 timing = event['report']
                 label = (f"检测 {timing['detector_ms']:.1f} ms · 重建 {timing['hmr_ms']:.1f} ms"
                          f" · 工作进程 {timing['worker_ms']:.1f} ms")
-                if request['frame']:
-                    age = (time.monotonic()-request['frame']['gui_receive_monotonic'])*1000
+                if frame:
+                    age = (time.monotonic()-frame['gui_receive_monotonic'])*1000
                     label += f' · GUI 收帧到结果 {age:.0f} ms'
+                    if self.filtered_geometry is not None:
+                        label += f' · One Euro {filter_ms:.2f} ms'
                 self.result_label.setText(label)
                 self.status.setText(timing['focal_source'])
             self.refresh()
@@ -471,15 +511,26 @@ class InstantTab(QtWidgets.QWidget):
     def status_for_render_error(self, error):
         self.status.setText(f'彩色叠加渲染失败。{error}')
 
+    def update_filter(self):
+        enabled = self.one_euro.isChecked()
+        for spin in self.filter_params:
+            spin.setEnabled(enabled)
+        self.mesh_filter = InstantMeshFilter(*(spin.value() for spin in self.filter_params)) if enabled else None
+
+    def displayed_geometry(self, arrays):
+        if self.filtered_geometry is not None:
+            return self.filtered_geometry
+        return arrays['pred_vertices'], arrays['pred_cam_t']
+
     def refresh_view(self):
         if self.result is None:
             return
         image, data, report = self.result
-        vertices, faces = data['pred_vertices'], data['faces']
+        vertices, translation = self.displayed_geometry(data)
         if self.views.currentWidget() is self.viewer:
-            self.viewer.set_mesh(vertices, faces, continuous=self.streaming)
+            self.viewer.set_mesh(vertices, data['faces'], continuous=self.streaming)
         else:
-            self.overlay.set_frame(image, vertices, data['pred_cam_t'], faces, report['matrix'], 0)
+            self.overlay.set_frame(image, vertices, translation, data['faces'], report['matrix'], 0)
 
     def export_mesh(self):
         if self.result is None:
@@ -492,7 +543,8 @@ class InstantTab(QtWidgets.QWidget):
                 filename = Path(path)
                 if filename.suffix.lower() != '.ply':
                     filename = filename.with_suffix('.ply')
-                write_ply(filename, data['pred_vertices'] + data['pred_cam_t'], faces=data['faces'])
+                vertices, translation = self.displayed_geometry(data)
+                write_ply(filename, vertices + translation, faces=data['faces'])
                 self.status.setText(f'网格已保存到 {filename}')
             except OSError as exc:
                 self.status.setText(f'保存失败。{exc}')

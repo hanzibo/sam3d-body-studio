@@ -6,11 +6,12 @@ import numpy as np
 
 
 class OneEuroFilter:
-    def __init__(self,min_cutoff=1.5,beta=5.,d_cutoff=1.):
+    def __init__(self,min_cutoff=1.5,beta=5.,d_cutoff=1.,*,vector_speed=False):
         values=(min_cutoff,beta,d_cutoff)
         if not all(math.isfinite(x) for x in values) or min_cutoff<=0 or beta<0 or d_cutoff<=0:
             raise ValueError('One Euro 截止频率必须为正数，beta 必须非负')
         self.min_cutoff=min_cutoff;self.beta=beta;self.d_cutoff=d_cutoff
+        self.vector_speed=vector_speed
         self.reset()
 
     def reset(self):
@@ -30,7 +31,9 @@ class OneEuroFilter:
             derivative=(value-self.raw)/dt
             a=self.alpha(self.d_cutoff,dt)
             self.derivative=a*derivative+(1-a)*self.derivative
-            cutoff=self.min_cutoff+self.beta*np.abs(self.derivative)
+            speed = (np.linalg.norm(self.derivative, axis=-1, keepdims=True)
+                     if self.vector_speed else np.abs(self.derivative))
+            cutoff=self.min_cutoff+self.beta*speed
             a=self.alpha(cutoff,dt)
             self.filtered=a*value+(1-a)*self.filtered
             self.samples+=1
