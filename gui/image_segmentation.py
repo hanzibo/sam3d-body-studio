@@ -67,6 +67,7 @@ class ImageSegmentation(QtWidgets.QGroupBox):
 
     def blocked(self):
         h = self.host
+        if getattr(h, 'fab', None) and h.fab.active:return '请先释放 FAB 模型'
         if h.model_state != 'off' or h.process.state() != QtCore.QProcess.NotRunning:
             return '人体模型已加载或尚未完全退出，请先释放模型'
         if h.lab.client.device != 'cpu' and h.lab.client.process.state() != QtCore.QProcess.NotRunning:

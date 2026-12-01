@@ -28,6 +28,7 @@ from mesh_geometry import FastMeshData
 from mhr_lab import MhrLab
 from hand_lab import HandLab
 from instant_tab import InstantTab
+from fab_tab import FabTab
 from rgbd_validation import RgbdValidation
 from overlay_view import OverlayView
 from motion_panel import MotionPanel
@@ -623,6 +624,14 @@ class MainWindow(QtWidgets.QMainWindow):
         instant_scroll.setWidget(self.instant)
         index = self.workspace_tabs.insertTab(1, instant_scroll, "InstantHMR")
         self.workspace_tabs.currentChanged.connect(lambda current: self.instant.tab_changed(current == index))
+        self.fab = FabTab(self, ImageCanvas, BodyViewer)
+        fab_scroll = QtWidgets.QScrollArea()
+        fab_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        fab_scroll.setWidgetResizable(True)
+        fab_scroll.setWidget(self.fab)
+        self.workspace_tabs.insertTab(2, fab_scroll, "FAB 重建")
+        self.workspace_tabs.currentChanged.connect(
+            lambda: self.fab.tab_changed(self.workspace_tabs.currentWidget() is fab_scroll))
 
     def update_camera_controls(self):
         hand_live=getattr(getattr(getattr(self,'hand',None),'live',None),'running',False)
@@ -697,6 +706,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 if self.auto_reconstruct.isChecked():
                     self.capture_btn.setEnabled(False)
             self.instant.refresh()
+        if hasattr(self, 'fab'):
+            if self.fab.active:
+                for widget in (self.preload_btn, self.run_btn, self.benchmark_btn, self.stream_btn):
+                    widget.setEnabled(False)
+                if self.auto_reconstruct.isChecked():
+                    self.capture_btn.setEnabled(False)
+            self.fab.refresh()
 
     def selected_camera_intrinsics(self):
         if self.source_path:
@@ -1025,6 +1041,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 (hasattr(self,'video') and self.video.active))
 
     def preload_model(self):
+        if hasattr(self, 'fab') and self.fab.active:
+            self.status.setText('请先在 FAB 页释放模型。');return
         if hasattr(self, 'instant') and self.instant.active:
             self.status.setText('请先在 InstantHMR 页释放模型。');return
         if hasattr(self,"hand") and self.hand.active:
@@ -1334,6 +1352,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.closing = True
+        self.fab.shutdown()
         self.instant.shutdown()
         self.hand.shutdown()
         self.hand.overlay.release()

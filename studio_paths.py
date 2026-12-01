@@ -19,6 +19,9 @@ DEFAULTS = {
     'hand_sequence_outputs': 'outputs/hand-sequences',
     'official_repo': 'third_party/sam-3d-body',
     'fast_repo': 'third_party/Fast-SAM-3D-Body',
+    'fab_repo': 'third_party/FAB',
+    'fab_home': 'models/fab',
+    'fab_outputs': 'outputs/fab',
     'instanthmr_repo': 'third_party/InstantHMR',
     'instanthmr_runtime': 'models/instanthmr',
     'comfy_repo': 'third_party/ComfyUI',
@@ -79,6 +82,26 @@ def environment(kind):
     env.update(PYTHONDONTWRITEBYTECODE='1', HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1')
     if kind == 'gui':
         env.update(QT_API='pyqt5', QT_QPA_PLATFORM=env.get('QT_QPA_PLATFORM', 'xcb'))
+    elif kind == 'fab':
+        home = path('fab_home')
+        cache = home/'cache'
+        runtime = home/'runtime-deps'
+        site_packages = sorted(path('fast_python').parent.parent.glob('lib/python*/site-packages'))
+        libraries = [str(library) for site in (runtime, *site_packages)
+                     for library in (site/'tensorrt_libs', *sorted(site.glob('nvidia/*/lib')))
+                     if library.is_dir()]
+        env.update(
+            FAB_HOME=str(home), FAB_SAM3D=str(path('fast_checkpoint_dir')),
+            PYTHONPATH=os.pathsep.join(map(str, (runtime, path('fab_repo'), ROOT))),
+            LD_LIBRARY_PATH=os.pathsep.join(filter(None, (*libraries, env.get('LD_LIBRARY_PATH')))),
+            HF_HOME=str(cache/'huggingface'), XDG_CACHE_HOME=str(cache/'xdg'),
+            TORCH_HOME=str(cache/'torch'), TORCHINDUCTOR_CACHE_DIR=str(cache/'inductor'),
+            CUDA_CACHE_PATH=str(cache/'cuda'),
+            TRITON_CACHE_DIR=str(cache/'triton'), YOLO_CONFIG_DIR=str(cache/'yolo'),
+            TMPDIR=str(cache/'tmp'), PYOPENGL_PLATFORM='egl', MUJOCO_GL='egl',
+            OMP_NUM_THREADS='4', MKL_NUM_THREADS='4', TORCHINDUCTOR_COMPILE_THREADS='1',
+            YOLO_AUTOINSTALL='False',
+        )
     elif kind == 'instanthmr':
         runtime = path('instanthmr_runtime')
         site_packages = sorted(path('fast_python').parent.parent.glob('lib/python*/site-packages'))
@@ -104,7 +127,7 @@ def environment(kind):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--launch', choices=['recorder','gui','standard','fast','camera','render','single','build','instanthmr'])
+    parser.add_argument('--launch', choices=['recorder','gui','standard','fast','camera','render','single','build','instanthmr','fab'])
     parser.add_argument('--doctor', action='store_true')
     parser.add_argument('--backend', choices=['orbbec','kinect','webcam'], default='orbbec')
     args, extra = parser.parse_known_args()
@@ -116,7 +139,7 @@ def main():
     if not args.launch: parser.error('Specify --launch or --doctor')
     kind = args.launch
     interpreter = {'recorder':'standard','gui':'standard','standard':'standard','fast':'fast','camera':'camera',
-                   'render':'standard','single':'standard','build':'fast','instanthmr':'fast'}[kind]
+                   'render':'standard','single':'standard','build':'fast','instanthmr':'fast','fab':'fast'}[kind]
     kinect = kind == 'camera' and args.backend == 'kinect'
     executable = path('kinect_python' if kinect else interpreter+'_python')
     if not executable.is_file():
@@ -127,6 +150,7 @@ def main():
         'render':'studio.body.render_comparison', 'single':'studio.body.run_comfy',
         'build':'studio.body.build_backbone',
         'instanthmr':'studio.body.instant_worker',
+        'fab':'studio.body.fab_worker',
     }
     if kind == 'camera':
         modules['camera'] = {

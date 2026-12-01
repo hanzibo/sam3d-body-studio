@@ -275,6 +275,7 @@ class HandLab(QtWidgets.QWidget):
 
     def blocking_reason(self):
         h = self.host
+        if getattr(h, 'fab', None) and h.fab.active:return '请先释放 FAB 模型'
         if h.inference_busy or h.model_state in ('loading','stopping'):return '人体模型正在计算 / 加载 / 释放'
         if h.sam3_blocks_models():return 'SAM3 / 视频任务正在运行'
         lab = h.lab

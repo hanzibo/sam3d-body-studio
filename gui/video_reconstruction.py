@@ -89,6 +89,7 @@ class VideoReconstruction(QtWidgets.QWidget):
     def other_busy(self):
         h=self.host
         if not hasattr(h,'live') or not hasattr(h,'image_seg'):return '界面初始化中'
+        if getattr(h, 'fab', None) and h.fab.active:return '请先释放 FAB 模型'
         if h.model_state!='off' or h.process.state()!=QtCore.QProcess.NotRunning:return '请先在第一页释放人体模型'
         if h.inference_busy or h.camera.active or h.camera_state not in ('off','photo') or h.live.running:return '请先停止第一页相机 / 推理 / 实时流'
         if h.image_seg.active:return '请先等待第一页分割 / 采集退出'

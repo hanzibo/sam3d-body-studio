@@ -224,6 +224,9 @@ class InstantTab(QtWidgets.QWidget):
         host = self.host
         if self.state != 'off':
             return
+        if getattr(host, 'fab', None) and host.fab.active:
+            self.status.setText('请先在 FAB 页释放模型。')
+            return
         if host.model_state != 'off' or host.hand.active or host.sam3_blocks_models() or host.rgbd.batch.active:
             self.status.setText('请先释放 SAM 3D / 手部模型，或结束 SAM3 分割与批处理。')
             return
